@@ -1,0 +1,622 @@
+import tkinter as tk
+from tkinter import messagebox
+from tkinter import ttk
+import threading
+import subprocess
+import re
+from playwright.sync_api import sync_playwright
+
+
+
+def normalizar_mac(mac):
+
+    return (
+        mac
+        .replace("-", "")
+        .replace(":", "")
+        .replace(" ", "")
+        .lower()
+    )
+
+
+
+def atualizar_status(texto, progresso):
+
+    status_texto.config(text=texto)
+    barra["value"] = progresso
+    janela.update_idletasks()
+
+
+
+def scanner_rede():
+
+    ips = []
+
+    for i in range(1, 255):
+
+        ip = f"192.168.3.{i}"
+
+
+        resultado = subprocess.run(
+            [
+                "ping",
+                "-n",
+                "1",
+                "-w",
+                "80",
+                ip
+            ],
+            capture_output=True,
+            text=True
+        )
+
+
+        if "TTL=" in resultado.stdout.upper():
+
+            ips.append(ip)
+
+
+    return ips
+
+
+
+
+
+def verificar_ata(ip, pagina, mac_procurado):
+
+    try:
+
+        pagina.goto(
+            f"http://{ip}/cgi-bin/login",
+            timeout=10000
+        )
+
+
+        # O usuário admin já aparece automaticamente no HT802
+        # então preenche somente a senha
+
+        pagina.locator(
+            "#input-password"
+        ).fill("admin")
+
+
+
+        pagina.get_by_role(
+            "button",
+            name="Login"
+        ).click()
+
+
+
+        pagina.wait_for_selector(
+            "text=MAC Address:",
+            timeout=15000
+        )
+
+
+
+        texto = pagina.locator(
+            "body"
+        ).inner_text()
+
+
+
+        dados = {}
+
+
+
+        for linha in texto.splitlines():
+
+
+            if "MAC Address:" in linha:
+
+                dados["mac"] = linha.split()[-1]
+
+
+
+            elif "IPv4 Address:" in linha:
+
+                ip_encontrado = re.search(
+                    r"\d+\.\d+\.\d+\.\d+",
+                    linha
+                )
+
+
+                if ip_encontrado:
+
+                    dados["ip"] = ip_encontrado.group()
+
+
+
+            elif "Product Model:" in linha:
+
+                dados["modelo"] = linha.split()[-1]
+
+
+
+            elif "Serial Number:" in linha:
+
+                dados["serial"] = linha.split()[-1]
+
+
+
+
+        if normalizar_mac(
+            dados.get("mac", "")
+        ) == normalizar_mac(mac_procurado):
+
+            print("MAC CONFERE!")
+
+            return dados
+
+
+
+    except Exception as erro:
+
+        print("Erro:", erro)
+
+
+
+    return None
+
+
+
+
+
+def abrir_interface_ata():
+
+    ip = ip_encontrado.get()
+
+
+    if ip:
+
+        with sync_playwright() as p:
+
+
+            navegador = p.chromium.launch(
+                headless=False
+            )
+
+
+            pagina = navegador.new_page()
+
+
+
+            pagina.goto(
+                f"http://{ip}/cgi-bin/login",
+                timeout=10000
+            )
+
+
+
+            pagina.locator(
+                "#input-password"
+            ).fill("admin")
+
+
+
+            pagina.get_by_role(
+                "button",
+                name="Login"
+            ).click()
+
+
+
+            pagina.wait_for_timeout(
+                3000
+            )
+            # ============================
+# INTERFACE
+# ============================
+
+
+janela = tk.Tk()
+
+
+# CORREÇÃO:
+# Criado depois da janela para evitar erro do Tkinter
+
+ip_encontrado = tk.StringVar()
+
+
+
+janela.title(
+    "Ampernet Telecom - Automação HT802"
+)
+
+
+
+janela.geometry(
+    "600x600"
+)
+
+
+
+
+
+# ============================
+# PROCESSO DE BUSCA
+# ============================
+
+
+def iniciar_busca():
+
+    mac = campo_mac.get()
+
+
+    if mac == "":
+
+        messagebox.showwarning(
+            "Aviso",
+            "Digite o MAC do ATA"
+        )
+
+        return
+
+
+
+    linhas = quantidade.get()
+
+
+
+    botao.config(
+        state="disabled"
+    )
+
+
+    botao_interface.config(
+        state="disabled"
+    )
+
+
+
+    resultado.delete(
+        "1.0",
+        tk.END
+    )
+
+
+
+    def executar():
+
+
+        atualizar_status(
+            "Iniciando automação...",
+            5
+        )
+
+
+
+        with sync_playwright() as p:
+
+
+            # Busca ocorre escondida
+
+            navegador = p.chromium.launch(
+                headless=True
+            )
+
+
+
+            pagina = navegador.new_page()
+
+
+
+            atualizar_status(
+                "Escaneando rede...",
+                20
+            )
+
+
+
+            ips = scanner_rede()
+
+
+
+            total = len(ips)
+
+
+
+            for contador, ip in enumerate(ips):
+
+
+                progresso = 30 + int(
+                    (contador / max(total,1)) * 60
+                )
+
+
+
+                atualizar_status(
+                    f"Verificando {ip}...",
+                    progresso
+                )
+
+
+
+                dados = verificar_ata(
+                    ip,
+                    pagina,
+                    mac
+                )
+
+
+
+                if dados:
+
+
+                    ip_encontrado.set(
+                        dados.get("ip")
+                    )
+
+
+
+                    atualizar_status(
+                        "ATA localizado com sucesso!",
+                        100
+                    )
+
+
+
+                    resultado.insert(
+                        tk.END,
+                        "✅ ATA ENCONTRADO\n\n"
+                    )
+
+
+                    resultado.insert(
+                        tk.END,
+                        f"MAC: {dados.get('mac')}\n"
+                    )
+
+
+                    resultado.insert(
+                        tk.END,
+                        f"IP: {dados.get('ip')}\n"
+                    )
+
+
+                    resultado.insert(
+                        tk.END,
+                        f"Modelo: {dados.get('modelo')}\n"
+                    )
+
+
+                    resultado.insert(
+                        tk.END,
+                        f"Serial: {dados.get('serial')}\n\n"
+                    )
+
+
+                    resultado.insert(
+                        tk.END,
+                        f"Configuração selecionada:\n{linhas}"
+                    )
+
+
+
+                    botao_interface.config(
+                        state="normal"
+                    )
+
+
+
+                    navegador.close()
+
+
+
+                    botao.config(
+                        state="normal"
+                    )
+
+
+                    return
+
+
+
+
+            atualizar_status(
+                "ATA não encontrado",
+                100
+            )
+
+
+
+            resultado.insert(
+                tk.END,
+                "❌ ATA NÃO ENCONTRADO"
+            )
+
+
+
+            navegador.close()
+
+
+
+        botao.config(
+            state="normal"
+        )
+
+
+
+    threading.Thread(
+        target=executar
+    ).start()
+
+
+
+
+
+# ============================
+# ELEMENTOS DA TELA
+# ============================
+
+
+empresa = tk.Label(
+    janela,
+    text="AMPERNET TELECOM",
+    font=("Arial",20,"bold")
+)
+
+
+empresa.pack(
+    pady=15
+)
+
+
+
+
+
+titulo = tk.Label(
+    janela,
+    text="AUTOMAÇÃO HT802",
+    font=("Arial",16,"bold")
+)
+
+
+titulo.pack(
+    pady=5
+)
+
+
+
+
+
+tk.Label(
+    janela,
+    text="MAC DO ATA:"
+).pack()
+
+
+
+campo_mac = tk.Entry(
+    janela,
+    width=35
+)
+
+
+campo_mac.pack(
+    pady=5
+)
+
+
+
+
+
+tk.Label(
+    janela,
+    text="Quantidade de linhas:"
+).pack(
+    pady=10
+)
+
+
+
+
+quantidade = tk.StringVar()
+
+quantidade.set(
+    "1 Linha"
+)
+
+
+
+
+tk.Radiobutton(
+    janela,
+    text="1 Linha",
+    variable=quantidade,
+    value="1 Linha"
+).pack()
+
+
+
+tk.Radiobutton(
+    janela,
+    text="2 Linhas",
+    variable=quantidade,
+    value="2 Linhas"
+).pack()
+
+
+
+
+
+botao = tk.Button(
+    janela,
+    text="LOCALIZAR ATA",
+    width=25,
+    height=2,
+    command=iniciar_busca
+)
+
+
+botao.pack(
+    pady=10
+)
+
+
+
+
+
+botao_interface = tk.Button(
+    janela,
+    text="ABRIR INTERFACE ATA",
+    width=25,
+    height=2,
+    state="disabled",
+    command=abrir_interface_ata
+)
+
+
+botao_interface.pack(
+    pady=5
+)
+
+
+
+
+
+barra = ttk.Progressbar(
+    janela,
+    length=400,
+    maximum=100
+)
+
+
+barra.pack(
+    pady=10
+)
+
+
+
+
+
+status_texto = tk.Label(
+    janela,
+    text="Aguardando..."
+)
+
+
+status_texto.pack(
+    pady=10
+)
+
+
+
+
+
+resultado = tk.Text(
+    janela,
+    width=60,
+    height=12
+)
+
+
+resultado.pack(
+    pady=10
+)
+
+
+
+
+janela.mainloop()
