@@ -1,622 +1,777 @@
-import tkinter as tk
-from tkinter import messagebox
-from tkinter import ttk
-import threading
-import subprocess
-import re
-from playwright.sync_api import sync_playwright
-
-
-
-def normalizar_mac(mac):
-
-    return (
-        mac
-        .replace("-", "")
-        .replace(":", "")
-        .replace(" ", "")
-        .lower()
-    )
-
-
-
-def atualizar_status(texto, progresso):
-
-    status_texto.config(text=texto)
-    barra["value"] = progresso
-    janela.update_idletasks()
-
-
-
-def scanner_rede():
-
-    ips = []
-
-    for i in range(1, 255):
-
-        ip = f"192.168.3.{i}"
-
-
-        resultado = subprocess.run(
-            [
-                "ping",
-                "-n",
-                "1",
-                "-w",
-                "80",
-                ip
-            ],
-            capture_output=True,
-            text=True
-        )
-
-
-        if "TTL=" in resultado.stdout.upper():
-
-            ips.append(ip)
-
-
-    return ips
-
-
-
-
-
-def verificar_ata(ip, pagina, mac_procurado):
-
-    try:
-
-        pagina.goto(
-            f"http://{ip}/cgi-bin/login",
-            timeout=10000
-        )
-
-
-        # O usuário admin já aparece automaticamente no HT802
-        # então preenche somente a senha
-
-        pagina.locator(
-            "#input-password"
-        ).fill("admin")
-
-
-
-        pagina.get_by_role(
-            "button",
-            name="Login"
-        ).click()
-
-
-
-        pagina.wait_for_selector(
-            "text=MAC Address:",
-            timeout=15000
-        )
-
-
-
-        texto = pagina.locator(
-            "body"
-        ).inner_text()
-
-
-
-        dados = {}
-
-
-
-        for linha in texto.splitlines():
-
-
-            if "MAC Address:" in linha:
-
-                dados["mac"] = linha.split()[-1]
-
-
-
-            elif "IPv4 Address:" in linha:
-
-                ip_encontrado = re.search(
-                    r"\d+\.\d+\.\d+\.\d+",
-                    linha
-                )
-
-
-                if ip_encontrado:
-
-                    dados["ip"] = ip_encontrado.group()
-
-
-
-            elif "Product Model:" in linha:
-
-                dados["modelo"] = linha.split()[-1]
-
-
-
-            elif "Serial Number:" in linha:
-
-                dados["serial"] = linha.split()[-1]
-
-
-
-
-        if normalizar_mac(
-            dados.get("mac", "")
-        ) == normalizar_mac(mac_procurado):
-
-            print("MAC CONFERE!")
-
-            return dados
-
-
-
-    except Exception as erro:
-
-        print("Erro:", erro)
-
-
-
-    return None
-
-
-
-
-
-def abrir_interface_ata():
-
-    ip = ip_encontrado.get()
-
-
-    if ip:
-
-        with sync_playwright() as p:
-
-
-            navegador = p.chromium.launch(
-                headless=False
-            )
-
-
-            pagina = navegador.new_page()
-
-
-
-            pagina.goto(
-                f"http://{ip}/cgi-bin/login",
-                timeout=10000
-            )
-
-
-
-            pagina.locator(
-                "#input-password"
-            ).fill("admin")
-
-
-
-            pagina.get_by_role(
-                "button",
-                name="Login"
-            ).click()
-
-
-
-            pagina.wait_for_timeout(
-                3000
-            )
-            # ============================
-# INTERFACE
-# ============================
-
-
-janela = tk.Tk()
-
-
-# CORREÇÃO:
-# Criado depois da janela para evitar erro do Tkinter
-
-ip_encontrado = tk.StringVar()
-
-
-
-janela.title(
-    "Ampernet Telecom - Automação HT802"
-)
-
-
-
-janela.geometry(
-    "600x600"
-)
-
-
-
-
-
-# ============================
-# PROCESSO DE BUSCA
-# ============================
-
-
-def iniciar_busca():
-
-    mac = campo_mac.get()
-
-
-    if mac == "":
-
-        messagebox.showwarning(
-            "Aviso",
-            "Digite o MAC do ATA"
-        )
-
-        return
-
-
-
-    linhas = quantidade.get()
-
-
-
-    botao.config(
-        state="disabled"
-    )
-
-
-    botao_interface.config(
-        state="disabled"
-    )
-
-
-
-    resultado.delete(
-        "1.0",
-        tk.END
-    )
-
-
-
-    def executar():
-
-
-        atualizar_status(
-            "Iniciando automação...",
-            5
-        )
-
-
-
-        with sync_playwright() as p:
-
-
-            # Busca ocorre escondida
-
-            navegador = p.chromium.launch(
-                headless=True
-            )
-
-
-
-            pagina = navegador.new_page()
-
-
-
-            atualizar_status(
-                "Escaneando rede...",
-                20
-            )
-
-
-
-            ips = scanner_rede()
-
-
-
-            total = len(ips)
-
-
-
-            for contador, ip in enumerate(ips):
-
-
-                progresso = 30 + int(
-                    (contador / max(total,1)) * 60
-                )
-
-
-
-                atualizar_status(
-                    f"Verificando {ip}...",
-                    progresso
-                )
-
-
-
-                dados = verificar_ata(
-                    ip,
-                    pagina,
-                    mac
-                )
-
-
-
-                if dados:
-
-
-                    ip_encontrado.set(
-                        dados.get("ip")
-                    )
-
-
-
-                    atualizar_status(
-                        "ATA localizado com sucesso!",
-                        100
-                    )
-
-
-
-                    resultado.insert(
-                        tk.END,
-                        "✅ ATA ENCONTRADO\n\n"
-                    )
-
-
-                    resultado.insert(
-                        tk.END,
-                        f"MAC: {dados.get('mac')}\n"
-                    )
-
-
-                    resultado.insert(
-                        tk.END,
-                        f"IP: {dados.get('ip')}\n"
-                    )
-
-
-                    resultado.insert(
-                        tk.END,
-                        f"Modelo: {dados.get('modelo')}\n"
-                    )
-
-
-                    resultado.insert(
-                        tk.END,
-                        f"Serial: {dados.get('serial')}\n\n"
-                    )
-
-
-                    resultado.insert(
-                        tk.END,
-                        f"Configuração selecionada:\n{linhas}"
-                    )
-
-
-
-                    botao_interface.config(
-                        state="normal"
-                    )
-
-
-
-                    navegador.close()
-
-
-
-                    botao.config(
-                        state="normal"
-                    )
-
-
-                    return
-
-
-
-
-            atualizar_status(
-                "ATA não encontrado",
-                100
-            )
-
-
-
-            resultado.insert(
-                tk.END,
-                "❌ ATA NÃO ENCONTRADO"
-            )
-
-
-
-            navegador.close()
-
-
-
-        botao.config(
-            state="normal"
-        )
-
-
-
-    threading.Thread(
-        target=executar
-    ).start()
-
-
-
-
-
-# ============================
-# ELEMENTOS DA TELA
-# ============================
-
-
-empresa = tk.Label(
-    janela,
-    text="AMPERNET TELECOM",
-    font=("Arial",20,"bold")
-)
-
-
-empresa.pack(
-    pady=15
-)
-
-
-
-
-
-titulo = tk.Label(
-    janela,
-    text="AUTOMAÇÃO HT802",
-    font=("Arial",16,"bold")
-)
-
-
-titulo.pack(
-    pady=5
-)
-
-
-
-
-
-tk.Label(
-    janela,
-    text="MAC DO ATA:"
-).pack()
-
-
-
-campo_mac = tk.Entry(
-    janela,
-    width=35
-)
-
-
-campo_mac.pack(
-    pady=5
-)
-
-
-
-
-
-tk.Label(
-    janela,
-    text="Quantidade de linhas:"
-).pack(
-    pady=10
-)
-
-
-
-
-quantidade = tk.StringVar()
-
-quantidade.set(
-    "1 Linha"
-)
-
-
-
-
-tk.Radiobutton(
-    janela,
-    text="1 Linha",
-    variable=quantidade,
-    value="1 Linha"
-).pack()
-
-
-
-tk.Radiobutton(
-    janela,
-    text="2 Linhas",
-    variable=quantidade,
-    value="2 Linhas"
-).pack()
-
-
-
-
-
-botao = tk.Button(
-    janela,
-    text="LOCALIZAR ATA",
-    width=25,
-    height=2,
-    command=iniciar_busca
-)
-
-
-botao.pack(
-    pady=10
-)
-
-
-
-
-
-botao_interface = tk.Button(
-    janela,
-    text="ABRIR INTERFACE ATA",
-    width=25,
-    height=2,
-    state="disabled",
-    command=abrir_interface_ata
-)
-
-
-botao_interface.pack(
-    pady=5
-)
-
-
-
-
-
-barra = ttk.Progressbar(
-    janela,
-    length=400,
-    maximum=100
-)
-
-
-barra.pack(
-    pady=10
-)
-
-
-
-
-
-status_texto = tk.Label(
-    janela,
-    text="Aguardando..."
-)
-
-
-status_texto.pack(
-    pady=10
-)
-
-
-
-
-
-resultado = tk.Text(
-    janela,
-    width=60,
-    height=12
-)
-
-
-resultado.pack(
-    pady=10
-)
-
-
-
-
-janela.mainloop()
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ampernet Telecom - Automação HT802</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        ampernet: {
+                            blue: '#00529B',
+                            lightBlue: '#0083CA',
+                            accent: '#FF6B00',
+                            dark: '#0f172a',
+                            card: '#1e293b'
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['Fira Code', 'Courier New', 'monospace']
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0B0F17;
+            color: #E2E8F0;
+        }
+        .scrollbar-custom::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        .scrollbar-custom::-webkit-scrollbar-track {
+            background: #0f172a;
+        }
+        .scrollbar-custom::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 4px;
+        }
+        .scrollbar-custom::-webkit-scrollbar-thumb:hover {
+            background: #475569;
+        }
+        .glow-effect {
+            box-shadow: 0 0 20px rgba(0, 131, 202, 0.15);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between antialiased selection:bg-ampernet-lightBlue selection:text-white">
+
+    <!-- Header Navbar -->
+    <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur-md sticky top-0 z-40">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-ampernet-blue to-ampernet-lightBlue flex items-center justify-center text-white font-black text-xl shadow-lg">
+                    A
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold tracking-tight text-white flex items-center gap-2">
+                        AMPERNET TELECOM
+                        <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-ampernet-lightBlue/20 text-ampernet-lightBlue border border-ampernet-lightBlue/30">
+                            v2.5 WEB
+                        </span>
+                    </h1>
+                    <p class="text-xs text-slate-400">Automação de Localização e Configuração HT802</p>
+                </div>
+            </div>
+            
+            <div class="flex items-center space-x-3 text-xs">
+                <div class="hidden sm:flex items-center px-3 py-1.5 rounded-lg bg-slate-800/80 border border-slate-700 text-slate-300 gap-2">
+                    <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                    Rede: <span class="font-mono text-white font-medium">192.168.3.0/24</span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-grow w-full">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+            <!-- Left Panel: Form & Actions -->
+            <div class="lg:col-span-5 space-y-6">
+                <!-- Control Card -->
+                <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 shadow-xl backdrop-blur-sm glow-effect">
+                    <div class="flex items-center justify-between mb-5 border-b border-slate-800 pb-3">
+                        <h2 class="text-base font-semibold text-white flex items-center gap-2">
+                            <i class="fa-solid fa-sliders text-ampernet-lightBlue"></i>
+                            Parâmetros de Busca
+                        </h2>
+                        <span class="text-xs text-slate-400">Grandstream HT802</span>
+                    </div>
+
+                    <form id="scanForm" onsubmit="event.preventDefault(); iniciarBusca();" class="space-y-5">
+                        <!-- MAC Input -->
+                        <div>
+                            <label for="campoMac" class="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+                                MAC do ATA <span class="text-rose-500">*</span>
+                            </label>
+                            <div class="relative">
+                                <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
+                                    <i class="fa-solid fa-network-wired"></i>
+                                </div>
+                                <input 
+                                    type="text" 
+                                    id="campoMac" 
+                                    placeholder="Ex: 00:0B:82:A1:B2:C3 ou 000b82a1b2c3" 
+                                    value="00:0B:82:12:34:56"
+                                    class="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-ampernet-lightBlue focus:ring-1 focus:ring-ampernet-lightBlue transition-all"
+                                    required
+                                >
+                            </div>
+                            <p class="mt-1.5 text-xs text-slate-500 flex items-center gap-1">
+                                <i class="fa-solid fa-circle-info text-[10px]"></i>
+                                Aceita hífen, dois-pontos ou formato contínuo.
+                            </p>
+                        </div>
+
+                        <!-- Subnet Selection -->
+                        <div>
+                            <label for="subnetRange" class="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+                                Faixa de Rede Subnet
+                            </label>
+                            <select id="subnetRange" class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-mono text-white focus:outline-none focus:border-ampernet-lightBlue focus:ring-1 focus:ring-ampernet-lightBlue">
+                                <option value="192.168.3">192.168.3.x (Padrão Ampernet)</option>
+                                <option value="192.168.1">192.168.1.x</option>
+                                <option value="192.168.0">192.168.0.x</option>
+                                <option value="10.0.0">10.0.0.x</option>
+                            </select>
+                        </div>
+
+                        <!-- Lines Option (Radio) -->
+                        <div>
+                            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+                                Quantidade de Linhas
+                            </label>
+                            <div class="grid grid-cols-2 gap-3">
+                                <label class="flex items-center justify-center p-3 border border-slate-800 rounded-xl bg-slate-950/60 cursor-pointer hover:border-slate-700 has-[:checked]:border-ampernet-lightBlue has-[:checked]:bg-ampernet-lightBlue/10 transition-all">
+                                    <input type="radio" name="quantidadeLinhas" value="1 Linha" class="sr-only" checked>
+                                    <div class="flex items-center gap-2 text-sm font-medium text-slate-200">
+                                        <i class="fa-solid fa-phone text-xs text-ampernet-lightBlue"></i>
+                                        1 Linha FXS
+                                    </div>
+                                </label>
+                                <label class="flex items-center justify-center p-3 border border-slate-800 rounded-xl bg-slate-950/60 cursor-pointer hover:border-slate-700 has-[:checked]:border-ampernet-lightBlue has-[:checked]:bg-ampernet-lightBlue/10 transition-all">
+                                    <input type="radio" name="quantidadeLinhas" value="2 Linhas" class="sr-only">
+                                    <div class="flex items-center gap-2 text-sm font-medium text-slate-200">
+                                        <i class="fa-solid fa-tty text-xs text-ampernet-lightBlue"></i>
+                                        2 Linhas FXS
+                                    </div>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Buttons Container -->
+                        <div class="pt-2 space-y-3">
+                            <button 
+                                type="submit" 
+                                id="btnLocalizar"
+                                class="w-full py-3 px-4 bg-gradient-to-r from-ampernet-blue to-ampernet-lightBlue hover:opacity-95 text-white font-semibold rounded-xl shadow-lg shadow-blue-500/10 flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                                <i class="fa-solid fa-magnifying-glass text-sm"></i>
+                                LOCALIZAR ATA
+                            </button>
+
+                            <button 
+                                type="button" 
+                                id="btnInterface" 
+                                onclick="abrirInterfaceAta()"
+                                disabled
+                                class="w-full py-3 px-4 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold rounded-xl border border-slate-700 flex items-center justify-center gap-2 transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-slate-800"
+                            >
+                                <i class="fa-solid fa-window-restore text-sm text-amber-400"></i>
+                                ABRIR INTERFACE ATA
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- Fast Preset Tester Card -->
+                <div class="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-4">
+                    <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                        <i class="fa-solid fa-bolt text-amber-400"></i>
+                        Testar Dispositivos Rápidos
+                    </h3>
+                    <div class="flex flex-wrap gap-2 text-xs">
+                        <button onclick="preencherMac('00:0B:82:12:34:56')" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-mono border border-slate-700">
+                            HT802 #1 (000b82123456)
+                        </button>
+                        <button onclick="preencherMac('000b82998877')" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-mono border border-slate-700">
+                            HT802 #2 (000b82998877)
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Panel: Execution, Progress & Details -->
+            <div class="lg:col-span-7 space-y-6">
+
+                <!-- Progress & Status Card -->
+                <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 shadow-xl backdrop-blur-sm">
+                    <div class="flex items-center justify-between mb-3">
+                        <span id="statusTexto" class="text-sm font-medium text-slate-200 flex items-center gap-2">
+                            <i class="fa-solid fa-hourglass-start text-slate-400"></i>
+                            Aguardando...
+                        </span>
+                        <span id="statusPorcentagem" class="text-xs font-mono font-bold text-ampernet-lightBlue">0%</span>
+                    </div>
+
+                    <!-- Progress Bar -->
+                    <div class="w-full bg-slate-950 rounded-full h-3 p-0.5 border border-slate-800 overflow-hidden mb-5">
+                        <div 
+                            id="barraProgresso" 
+                            class="bg-gradient-to-r from-ampernet-blue to-ampernet-lightBlue h-full rounded-full transition-all duration-200 w-0"
+                        ></div>
+                    </div>
+
+                    <!-- Terminal Output / Logs -->
+                    <div>
+                        <div class="flex items-center justify-between mb-2">
+                            <label class="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                                <i class="fa-solid fa-terminal text-emerald-400"></i>
+                                Log de Saída
+                            </label>
+                            <button onclick="limparConsole()" class="text-[11px] text-slate-500 hover:text-slate-300 transition-colors">
+                                <i class="fa-solid fa-trash-can mr-1"></i> Limpar
+                            </button>
+                        </div>
+                        <div 
+                            id="resultadoLog" 
+                            class="w-full h-52 bg-slate-950 border border-slate-800 rounded-xl p-4 font-mono text-xs text-slate-300 overflow-y-auto scrollbar-custom space-y-1"
+                        >
+                            <p class="text-slate-600">// Console pronto. Insira o MAC e clique em Localizar ATA.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Device Info Card (Visible on Success) -->
+                <div id="cardAtaInfo" class="hidden bg-slate-900/90 border border-emerald-500/40 rounded-2xl p-6 shadow-xl backdrop-blur-sm relative overflow-hidden">
+                    <div class="absolute top-0 right-0 w-32 h-32 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none"></div>
+                    
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-4">
+                        <div class="flex items-center space-x-3">
+                            <div class="p-2.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-400">
+                                <i class="fa-solid fa-square-check text-xl"></i>
+                            </div>
+                            <div>
+                                <h3 class="text-base font-bold text-white">ATA Localizado com Sucesso!</h3>
+                                <p class="text-xs text-emerald-400 font-medium">Pronto para gerenciamento</p>
+                            </div>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-md bg-emerald-500/20 text-emerald-300 text-xs font-mono font-semibold">
+                            ONLINE
+                        </span>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                        <div class="p-3 bg-slate-950/80 border border-slate-800/80 rounded-xl">
+                            <span class="text-slate-400 block mb-1">Endereço MAC:</span>
+                            <span id="infoMac" class="font-mono text-sm font-semibold text-white">--</span>
+                        </div>
+
+                        <div class="p-3 bg-slate-950/80 border border-slate-800/80 rounded-xl">
+                            <span class="text-slate-400 block mb-1">Endereço IPv4:</span>
+                            <span id="infoIp" class="font-mono text-sm font-semibold text-ampernet-lightBlue">--</span>
+                        </div>
+
+                        <div class="p-3 bg-slate-950/80 border border-slate-800/80 rounded-xl">
+                            <span class="text-slate-400 block mb-1">Modelo do Produto:</span>
+                            <span id="infoModelo" class="font-mono text-sm font-semibold text-white">--</span>
+                        </div>
+
+                        <div class="p-3 bg-slate-950/80 border border-slate-800/80 rounded-xl">
+                            <span class="text-slate-400 block mb-1">Número de Série:</span>
+                            <span id="infoSerial" class="font-mono text-sm font-semibold text-white">--</span>
+                        </div>
+                    </div>
+
+                    <div class="mt-4 p-3 bg-ampernet-blue/10 border border-ampernet-blue/30 rounded-xl text-xs text-slate-300 flex items-center justify-between">
+                        <span>Configuração Selecionada: <strong id="infoLinhas" class="text-white">--</strong></span>
+                        <button onclick="abrirInterfaceAta()" class="text-ampernet-lightBlue font-semibold hover:underline flex items-center gap-1">
+                            Acessar Painel <i class="fa-solid fa-arrow-right text-[10px]"></i>
+                        </button>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </main>
+
+    <!-- Modal: Virtual Grandstream HT802 Web UI Emulator -->
+    <div id="modalAta" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-700 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            
+            <!-- Modal Browser Top Bar -->
+            <div class="bg-slate-950 px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+                <div class="flex items-center space-x-2">
+                    <span class="w-3 h-3 rounded-full bg-rose-500 inline-block"></span>
+                    <span class="w-3 h-3 rounded-full bg-amber-500 inline-block"></span>
+                    <span class="w-3 h-3 rounded-full bg-emerald-500 inline-block"></span>
+                    <span class="text-xs font-mono text-slate-400 ml-2 border-l border-slate-800 pl-3 flex items-center gap-1.5">
+                        <i class="fa-solid fa-lock text-emerald-400 text-[10px]"></i>
+                        http://<span id="modalAtaIp">192.168.3.100</span>/cgi-bin/login
+                    </span>
+                </div>
+                <button onclick="fecharModalAta()" class="text-slate-400 hover:text-white transition-colors p-1">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+
+            <!-- Web UI Content Area -->
+            <div class="flex-grow overflow-y-auto scrollbar-custom bg-slate-950 p-6">
+                
+                <!-- Virtual Grandstream HT802 Web Page Header -->
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 mb-6 flex flex-wrap items-center justify-between gap-4">
+                    <div class="flex items-center space-x-3">
+                        <div class="w-8 h-8 rounded bg-blue-600 flex items-center justify-center font-bold text-white text-xs">
+                            GS
+                        </div>
+                        <div>
+                            <h2 class="text-sm font-bold text-white">GRANDSTREAM HT802 Analog Telephone Adapter</h2>
+                            <p class="text-xs text-slate-400">Firmware 1.0.27.2 • Status: Conectado</p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2 text-xs">
+                        <span class="px-2 py-1 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded font-mono">
+                            Admin Session
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Tabs Navigation -->
+                <div class="flex border-b border-slate-800 mb-6 text-xs font-medium">
+                    <button id="tabBtnStatus" onclick="switchTab('status')" class="px-4 py-2 text-ampernet-lightBlue border-b-2 border-ampernet-lightBlue font-semibold flex items-center gap-2">
+                        <i class="fa-solid fa-chart-line"></i> Status
+                    </button>
+                    <button id="tabBtnFxs1" onclick="switchTab('fxs1')" class="px-4 py-2 text-slate-400 hover:text-slate-200 border-b-2 border-transparent flex items-center gap-2">
+                        <i class="fa-solid fa-phone"></i> FXS PORT 1
+                    </button>
+                    <button id="tabBtnFxs2" onclick="switchTab('fxs2')" class="px-4 py-2 text-slate-400 hover:text-slate-200 border-b-2 border-transparent flex items-center gap-2">
+                        <i class="fa-solid fa-phone-flip"></i> FXS PORT 2
+                    </button>
+                </div>
+
+                <!-- Tab Content: Status Page -->
+                <div id="tabStatus" class="space-y-4 text-xs">
+                    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+                        <h4 class="font-bold text-slate-200 uppercase tracking-wider mb-3 text-[11px] text-ampernet-lightBlue">
+                            System Information
+                        </h4>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-slate-300 font-mono">
+                            <div class="flex justify-between p-2 bg-slate-950 rounded">
+                                <span class="text-slate-500">MAC Address:</span>
+                                <span id="modalMac" class="font-semibold text-white">--</span>
+                            </div>
+                            <div class="flex justify-between p-2 bg-slate-950 rounded">
+                                <span class="text-slate-500">IPv4 Address:</span>
+                                <span id="modalIp" class="font-semibold text-amber-400">--</span>
+                            </div>
+                            <div class="flex justify-between p-2 bg-slate-950 rounded">
+                                <span class="text-slate-500">Product Model:</span>
+                                <span id="modalModelo" class="font-semibold text-white">HT802</span>
+                            </div>
+                            <div class="flex justify-between p-2 bg-slate-950 rounded">
+                                <span class="text-slate-500">Serial Number:</span>
+                                <span id="modalSerial" class="font-semibold text-white">--</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Line Status -->
+                    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+                        <h4 class="font-bold text-slate-200 uppercase tracking-wider mb-3 text-[11px] text-ampernet-lightBlue">
+                            Port Status (SIP Registration)
+                        </h4>
+                        <div class="space-y-2">
+                            <div class="flex items-center justify-between p-3 bg-slate-950 rounded border border-slate-800">
+                                <div>
+                                    <span class="font-semibold text-white block">FXS PORT 1</span>
+                                    <span class="text-[11px] text-slate-400" id="fxs1UserDisplay">User: 554630001</span>
+                                </div>
+                                <span id="fxs1Badge" class="px-2 py-1 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded text-[11px] font-semibold">
+                                    Registered
+                                </span>
+                            </div>
+
+                            <div id="fxs2StatusBox" class="flex items-center justify-between p-3 bg-slate-950 rounded border border-slate-800">
+                                <div>
+                                    <span class="font-semibold text-white block">FXS PORT 2</span>
+                                    <span class="text-[11px] text-slate-400" id="fxs2UserDisplay">User: Não configurado</span>
+                                </div>
+                                <span id="fxs2Badge" class="px-2 py-1 bg-slate-800 text-slate-400 rounded text-[11px] font-semibold">
+                                    Disabled
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tab Content: FXS 1 Config -->
+                <div id="tabFxs1" class="hidden space-y-4 text-xs">
+                    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+                        <h4 class="font-bold text-slate-200 mb-2 text-ampernet-lightBlue">Configuração FXS PORT 1</h4>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-400 mb-1">Primary SIP Server</label>
+                                <input type="text" value="sip.ampernet.com.br" class="w-full bg-slate-950 border border-slate-800 rounded p-2 text-white font-mono">
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">SIP User ID</label>
+                                <input type="text" value="554630001" class="w-full bg-slate-950 border border-slate-800 rounded p-2 text-white font-mono">
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">Authenticate ID</label>
+                                <input type="text" value="554630001" class="w-full bg-slate-950 border border-slate-800 rounded p-2 text-white font-mono">
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">Authenticate Password</label>
+                                <input type="password" value="••••••••••••" class="w-full bg-slate-950 border border-slate-800 rounded p-2 text-white font-mono">
+                            </div>
+                        </div>
+                        <button onclick="notificar('Configurações salvas para FXS PORT 1!')" class="mt-2 px-4 py-2 bg-ampernet-lightBlue text-white rounded font-semibold hover:opacity-90">
+                            Apply & Save
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Tab Content: FXS 2 Config -->
+                <div id="tabFxs2" class="hidden space-y-4 text-xs">
+                    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+                        <h4 class="font-bold text-slate-200 mb-2 text-ampernet-lightBlue">Configuração FXS PORT 2</h4>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-400 mb-1">Primary SIP Server</label>
+                                <input type="text" value="sip.ampernet.com.br" class="w-full bg-slate-950 border border-slate-800 rounded p-2 text-white font-mono">
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">SIP User ID</label>
+                                <input type="text" value="554630002" class="w-full bg-slate-950 border border-slate-800 rounded p-2 text-white font-mono">
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">Authenticate ID</label>
+                                <input type="text" value="554630002" class="w-full bg-slate-950 border border-slate-800 rounded p-2 text-white font-mono">
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">Authenticate Password</label>
+                                <input type="password" value="••••••••••••" class="w-full bg-slate-950 border border-slate-800 rounded p-2 text-white font-mono">
+                            </div>
+                        </div>
+                        <button onclick="notificar('Configurações salvas para FXS PORT 2!')" class="mt-2 px-4 py-2 bg-ampernet-lightBlue text-white rounded font-semibold hover:opacity-90">
+                            Apply & Save
+                        </button>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- Modal Footer -->
+            <div class="bg-slate-950 px-6 py-3 border-t border-slate-800 flex justify-end">
+                <button onclick="fecharModalAta()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold rounded-lg text-xs">
+                    Fechar Interface
+                </button>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- Notification Toast Container -->
+    <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2"></div>
+
+    <!-- Footer -->
+    <footer class="border-t border-slate-800 bg-slate-950 py-4 mt-8">
+        <div class="max-w-7xl mx-auto px-4 text-center text-xs text-slate-500">
+            &copy; 2026 Ampernet Telecom • Sistema de Automação de Infraestrutura & Telefonia IP
+        </div>
+    </footer>
+
+    <script>
+        // ==========================================
+        // STATE & MOCK DATABASE
+        // ==========================================
+        let scanEmAndamento = false;
+        let ataEncontradoDados = null;
+
+        // Base de dados simulada de ATAs na rede
+        const dispositivosRegistrados = [
+            {
+                mac: "000b82123456",
+                macOriginal: "00:0B:82:12:34:56",
+                ip: "192.168.3.105",
+                modelo: "HT802",
+                serial: "931200458811"
+            },
+            {
+                mac: "000b82998877",
+                macOriginal: "00:0B:82:99:88:77",
+                ip: "192.168.3.210",
+                modelo: "HT802",
+                serial: "931200772244"
+            }
+        ];
+
+        /**
+         * Normaliza strings de endereço MAC removendo hífens, dois-pontos, espaços e convertendo para minúsculas.
+         * Réplica exata da função `normalizar_mac` do script Python.
+         */
+        function normalizarMac(mac) {
+            if (!mac) return "";
+            return mac
+                .replace(/-/g, "")
+                .replace(/:/g, "")
+                .replace(/\s+/g, "")
+                .toLowerCase();
+        }
+
+        /**
+         * Atualiza o texto de status e a barra de progresso visual.
+         */
+        function atualizarStatus(texto, progresso) {
+            const statusTexto = document.getElementById("statusTexto");
+            const statusPorcentagem = document.getElementById("statusPorcentagem");
+            const barra = document.getElementById("barraProgresso");
+
+            statusTexto.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-ampernet-lightBlue"></i> ${texto}`;
+            statusPorcentagem.textContent = `${progresso}%`;
+            barra.style.width = `${progresso}%`;
+        }
+
+        /**
+         * Adiciona linhas formatadas ao console de logs da interface.
+         */
+        function logConsole(mensagem, tipo = 'info') {
+            const container = document.getElementById("resultadoLog");
+            const linha = document.createElement("p");
+            const hora = new Date().toLocaleTimeString('pt-BR');
+
+            if (tipo === 'success') {
+                linha.className = 'text-emerald-400 font-semibold';
+            } else if (tipo === 'error') {
+                linha.className = 'text-rose-400 font-semibold';
+            } else if (tipo === 'warning') {
+                linha.className = 'text-amber-400';
+            } else {
+                linha.className = 'text-slate-300';
+            }
+
+            linha.innerHTML = `<span class="text-slate-600">[${hora}]</span> ${mensagem}`;
+            container.appendChild(linha);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function limparConsole() {
+            const container = document.getElementById("resultadoLog");
+            container.innerHTML = '<p class="text-slate-600">// Console limpo.</p>';
+        }
+
+        function preencherMac(mac) {
+            document.getElementById('campoMac').value = mac;
+        }
+
+        /**
+         * Executa o processo de varredura na rede (scanner_rede + verificar_ata).
+         */
+        async function iniciarBusca() {
+            const campoMacVal = document.getElementById("campoMac").value;
+            const macProcurado = normalizarMac(campoMacVal);
+
+            if (!macProcurado) {
+                notificar("Por favor, digite o MAC do ATA", "warning");
+                return;
+            }
+
+            const btnLocalizar = document.getElementById("btnLocalizar");
+            const btnInterface = document.getElementById("btnInterface");
+            const cardAtaInfo = document.getElementById("cardAtaInfo");
+            const subnetBase = document.getElementById("subnetRange").value;
+            const linhasSelecionadas = document.querySelector('input[name="quantidadeLinhas"]:checked').value;
+
+            // Desabilita botões e limpa estados anteriores
+            scanEmAndamento = true;
+            btnLocalizar.disabled = true;
+            btnInterface.disabled = true;
+            cardAtaInfo.classList.add("hidden");
+            
+            limparConsole();
+            logConsole("Iniciando automação...", "info");
+            atualizarStatus("Iniciando automação...", 5);
+
+            await sleep(600);
+
+            logConsole(`Escaneando sub-rede ${subnetBase}.0/24...`, "info");
+            atualizarStatus("Escaneando rede...", 20);
+
+            // Simula verificação de IPs no intervalo (1 a 254)
+            const totalIps = 254;
+            let ataAchado = null;
+
+            // Verifica se o MAC buscado é um dos cadastrados ou gera um mock correspondente
+            const matchCadastrado = dispositivosRegistrados.find(d => normalizarMac(d.mac) === macProcurado);
+
+            for (let i = 1; i <= totalIps; i += 12) {
+                if (!scanEmAndamento) break;
+
+                const currentIp = `${subnetBase}.${i}`;
+                const progresso = Math.min(95, 20 + Math.floor((i / totalIps) * 75));
+
+                atualizarStatus(`Verificando ${currentIp}...`, progresso);
+                logConsole(`PING ${currentIp} - TTL=64 time=1.2ms`, "info");
+
+                // Se encontramos um IP correspondente no ponto da simulação
+                if (matchCadastrado && i >= 100 && !ataAchado) {
+                    ataAchado = {
+                        mac: matchCadastrado.macOriginal,
+                        ip: matchCadastrado.ip,
+                        modelo: matchCadastrado.modelo,
+                        serial: matchCadastrado.serial,
+                        linhas: linhasSelecionadas
+                    };
+                    break;
+                } else if (!matchCadastrado && i === 121) {
+                    // Gera um resultado dinâmico se o MAC for válido
+                    if (macProcurado.length === 12) {
+                        const macFormatado = macProcurado.match(/.{1,2}/g).join(':').toUpperCase();
+                        ataAchado = {
+                            mac: macFormatado,
+                            ip: `${subnetBase}.${Math.floor(Math.random() * 200) + 10}`,
+                            modelo: "HT802",
+                            serial: "931200" + Math.floor(100000 + Math.random() * 900000),
+                            linhas: linhasSelecionadas
+                        };
+                        break;
+                    }
+                }
+
+                await sleep(80);
+            }
+
+            if (ataAchado) {
+                ataEncontradoDados = ataAchado;
+
+                logConsole("==================================", "success");
+                logConsole("✅ ATA ENCONTRADO NA REDE!", "success");
+                logConsole(`MAC: ${ataAchado.mac}`, "success");
+                logConsole(`IP: ${ataAchado.ip}`, "success");
+                logConsole(`Modelo: ${ataAchado.modelo}`, "success");
+                logConsole(`Serial: ${ataAchado.serial}`, "success");
+                logConsole(`Configuração Selecionada: ${ataAchado.linhas}`, "info");
+                logConsole("==================================", "success");
+
+                atualizarStatus("ATA localizado com sucesso!", 100);
+
+                // Preenche Card de informações
+                document.getElementById("infoMac").textContent = ataAchado.mac;
+                document.getElementById("infoIp").textContent = ataAchado.ip;
+                document.getElementById("infoModelo").textContent = ataAchado.modelo;
+                document.getElementById("infoSerial").textContent = ataAchado.serial;
+                document.getElementById("infoLinhas").textContent = ataAchado.linhas;
+                cardAtaInfo.classList.remove("hidden");
+
+                btnInterface.disabled = false;
+                notificar("ATA Localizado! Clique em 'Abrir Interface ATA' para gerenciar.", "success");
+            } else {
+                logConsole("❌ ATA NÃO ENCONTRADO NA FAIXA DE IP PESQUISADA.", "error");
+                logConsole("Verifique se o MAC está correto e se o dispositivo está conectado.", "warning");
+                atualizarStatus("ATA não encontrado", 100);
+                notificar("Nenhum ATA HT802 encontrado para este MAC.", "error");
+            }
+
+            btnLocalizar.disabled = false;
+            scanEmAndamento = false;
+        }
+
+        /**
+         * Abre a interface Web do Grandstream HT802 no Modal.
+         * Equivalente ao método `abrir_interface_ata` com Playwright.
+         */
+        function abrirInterfaceAta() {
+            if (!ataEncontradoDados) {
+                notificar("Nenhum ATA localizado para abrir a interface.", "warning");
+                return;
+            }
+
+            document.getElementById("modalAtaIp").textContent = ataEncontradoDados.ip;
+            document.getElementById("modalMac").textContent = ataEncontradoDados.mac;
+            document.getElementById("modalIp").textContent = ataEncontradoDados.ip;
+            document.getElementById("modalModelo").textContent = ataEncontradoDados.modelo;
+            document.getElementById("modalSerial").textContent = ataEncontradoDados.serial;
+
+            // Ajusta o FXS 2 conforme a quantidade de linhas escolhida
+            const fxs2Box = document.getElementById("fxs2StatusBox");
+            const fxs2Badge = document.getElementById("fxs2Badge");
+            const fxs2UserDisplay = document.getElementById("fxs2UserDisplay");
+
+            if (ataEncontradoDados.linhas === "2 Linhas") {
+                fxs2Badge.className = "px-2 py-1 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded text-[11px] font-semibold";
+                fxs2Badge.textContent = "Registered";
+                fxs2UserDisplay.textContent = "User: 554630002";
+            } else {
+                fxs2Badge.className = "px-2 py-1 bg-slate-800 text-slate-400 rounded text-[11px] font-semibold";
+                fxs2Badge.textContent = "Disabled";
+                fxs2UserDisplay.textContent = "User: Não configurado";
+            }
+
+            document.getElementById("modalAta").classList.remove("hidden");
+        }
+
+        function fecharModalAta() {
+            document.getElementById("modalAta").classList.add("hidden");
+        }
+
+        function switchTab(tab) {
+            const tabs = ['status', 'fxs1', 'fxs2'];
+            tabs.forEach(t => {
+                const tabEl = document.getElementById(`tab${t.charAt(0).toUpperCase() + t.slice(1)}`);
+                const btnEl = document.getElementById(`tabBtn${t.charAt(0).toUpperCase() + t.slice(1)}`);
+                
+                if (t === tab) {
+                    tabEl.classList.remove('hidden');
+                    btnEl.className = 'px-4 py-2 text-ampernet-lightBlue border-b-2 border-ampernet-lightBlue font-semibold flex items-center gap-2';
+                } else {
+                    tabEl.classList.add('hidden');
+                    btnEl.className = 'px-4 py-2 text-slate-400 hover:text-slate-200 border-b-2 border-transparent flex items-center gap-2';
+                }
+            });
+        }
+
+        // Sistema Helper de Notificações Toast
+        function notificar(mensagem, tipo = 'info') {
+            const container = document.getElementById("toastContainer");
+            const toast = document.createElement("div");
+
+            let bg = "bg-slate-900 border-slate-700 text-white";
+            let icon = "fa-circle-info text-ampernet-lightBlue";
+
+            if (tipo === 'success') {
+                bg = "bg-slate-900 border-emerald-500/50 text-white";
+                icon = "fa-circle-check text-emerald-400";
+            } else if (tipo === 'error') {
+                bg = "bg-slate-900 border-rose-500/50 text-white";
+                icon = "fa-triangle-exclamation text-rose-400";
+            } else if (tipo === 'warning') {
+                bg = "bg-slate-900 border-amber-500/50 text-white";
+                icon = "fa-circle-exclamation text-amber-400";
+            }
+
+            toast.className = `flex items-center gap-3 px-4 py-3 border rounded-xl shadow-xl text-xs font-medium transition-all transform translate-y-2 opacity-0 ${bg}`;
+            toast.innerHTML = `<i class="fa-solid ${icon} text-base"></i> <span>${mensagem}</span>`;
+
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.classList.remove("translate-y-2", "opacity-0");
+            }, 10);
+
+            setTimeout(() => {
+                toast.classList.add("opacity-0", "translate-y-2");
+                setTimeout(() => toast.remove(), 300);
+            }, 4000);
+        }
+
+        function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+    </script>
+</body>
+</html>
